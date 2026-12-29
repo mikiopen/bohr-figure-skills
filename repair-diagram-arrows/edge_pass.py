@@ -8,11 +8,36 @@ from pathlib import Path
 
 from check_graph import read, scan
 from PIL import Image, ImageColor, ImageDraw
+from raster import measure
+from routing import detour
 
 
 def require(test, msg):
     if not test:
         raise ValueError(msg)
+
+
+def fractions(members, box, face, occupied, tolerance):
+    """Keep the order of remote nodes, using free gaps between retained ports."""
+    l, t, r, b = box
+    axis = 0 if face in "tb" else 1
+    low, high = box[axis], box[axis + 2]
+    border = {"l": l, "r": r, "t": t, "b": b}[face]
+    require(high > low, "empty node box")
+    fixed = {0.0, 1.0}
+    for point in occupied:
+        if abs(point[1 - axis] - border) <= tolerance and low < point[axis] < high:
+            fixed.add((point[axis] - low) / (high - low))
+    if len(fixed) == 2:
+        return [i / (len(members) + 1) for i in range(1, len(members) + 1)]
+    gaps = [[a, b, 0] for a, b in itertools.pairwise(sorted(fixed))]
+    for target, _, _ in members:
+        desired = (target - low) / (high - low)
+        room = max(
+            gaps, key=lambda g: ((g[1] - g[0]) / (g[2] + 2), -abs((g[1] + g[0]) / 2 - desired))
+        )
+        room[2] += 1
+    return [a + (b - a) * i / (n + 1) for a, b, n in gaps for i in range(1, n + 1)]
 
 
 def ports(plan, tolerance):
@@ -21,23 +46,44 @@ def ports(plan, tolerance):
     require(len(nodes) == len(plan["nodes"]), "duplicate node")
     centers = {k: ((l + r) / 2, (t + b) / 2) for k, (l, t, r, b) in nodes.items()}
     slots = {}
+    occupied = {k: [] for k in nodes}
+    auto = set()
+    faces = {}
+    mode = plan.get("route", "direct")
+    require(mode in ("direct", "avoid"), "unknown routing mode")
     for j, e in enumerate(plan["edges"]):
         if "points" in e:
+            require(len(e["points"]) >= 2, "supply the full retained path")
+            occupied[e["from"]].append(e["points"][0])
+            occupied[e["to"]].append(e["points"][-1])
             continue
         require(e.get("draw", True), "trace the existing route for a retained stroke")
         require(e["from"] != e["to"], "draw self-loop with explicit points")
+        if mode == "avoid":
+            auto.add(j)
         e["points"] = [None, None]
         for side, here, there in [(0, e["from"], e["to"]), (1, e["to"], e["from"])]:
             x, y = centers[here]
             u, v = centers[there]
             vertical = plan["axis"] == "vertical"
-            require((y != v if vertical else x != u), "same-layer edge needs explicit bends")
-            face = ("b" if v > y else "t") if vertical else ("r" if u > x else "l")
-            slots.setdefault((here, face), []).append((u if vertical else v, j, side))
+            if "faces" in e:
+                require(
+                    mode == "avoid" and len(e["faces"]) == 2, "two faces require avoid routing"
+                )
+                face = e["faces"][side]
+                require(face in ("l", "r", "t", "b"), "invalid port face")
+            else:
+                if (vertical and y == v) or (not vertical and x == u):
+                    require(mode == "avoid", "same-layer edge needs explicit bends")
+                    vertical = not vertical
+                face = ("b" if v > y else "t") if vertical else ("r" if u > x else "l")
+            faces[j, side] = face
+            slots.setdefault((here, face), []).append((u if face in "tb" else v, j, side))
     for (here, face), members in slots.items():
         l, t, r, b = nodes[here]
-        for rank, (_, j, side) in enumerate(sorted(members), 1):
-            k = rank / (len(members) + 1)
+        ordered = sorted(members)
+        available = fractions(ordered, nodes[here], face, occupied[here], tolerance)
+        for k, (_, j, side) in zip(available, ordered, strict=True):
             p = (
                 [l + (r - l) * k, t if face == "t" else b]
                 if face in "bt"
@@ -52,6 +98,8 @@ def ports(plan, tolerance):
                 )
                 p[int(face in "tb")] += gap if face in "br" else -gap
             edge["points"][side] = [round(x, 4) for x in p]
+    if mode == "avoid":
+        detour(plan, auto, faces)
     return plan
 
 
@@ -107,6 +155,11 @@ def finish(plate, ref, plan, folder):
     require(tuple(plan["size"]) == plate.size, "plate dimensions differ")
     require(0 < plate.width * plate.height <= 24000000, "use a smaller working area")
     for edge in plan["edges"]:
+        if edge.get("draw", True):
+            require(
+                edge.get("line", "solid") == "solid",
+                "use the image editor for non-solid strokes",
+            )
         marks = edge.get("marks", [])
         require(len(marks) == 2, "specify both end markers")
         if edge["kind"] in ("flow", "activate", "inhibit", "undirected", "bidirectional"):
@@ -172,6 +225,9 @@ def inspect(plate, observed, folder):
     require(tuple(observed["size"]) == plate.size, "wrong observation canvas")
     require(bool(observed["edges"]), "no edges to inspect")
     folder.mkdir(parents=True, exist_ok=False)
+    evidence = []
+    if plate.mode != "RGBA":
+        plate = plate.convert("RGBA")
     for j, edge in enumerate(observed["edges"], 1):
         pts = edge["points"]
         require(len(pts) >= 2, "missing visible endpoints")
@@ -189,6 +245,19 @@ def inspect(plate, observed, folder):
             region.resize((region.width * 3, region.height * 3), Image.Resampling.NEAREST).save(
                 folder / f"edge-{j:03}-{('start', 'end')[k]}.png"
             )
+        evidence.append({"edge": j, **measure(plate, edge)})
+    (folder / "pixel_check.json").write_text(
+        json.dumps(
+            {
+                "edges": evidence,
+                "inspect_edges": [a["edge"] for a in evidence if a["review"]],
+                "scope": "Heuristic pixel samples. Inspect both crops and the full image, even for unflagged edges.",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf8",
+    )
 
 
 if __name__ == "__main__":

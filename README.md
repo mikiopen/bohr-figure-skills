@@ -4,9 +4,11 @@
 
 | 要解决的问题 | 使用说明 | 复核重点 |
 | --- | --- | --- |
-| G02 关系图的箭头校正与重排 | [repair-diagram-arrows](repair-diagram-arrows/SKILL.md) | 逐边对照方向、端点和标记，检查汇聚、重叠与穿框 |
+| G02 关系图的箭头校正与重排 | [使用流程](repair-diagram-arrows/SKILL.md) · [参数与示例](repair-diagram-arrows/TOOLS.md) | 逐边检查汇聚与分叉，采样真实箭头轮廓，避开文字和保留线 |
 | G03 局部修改与连续版本保护 | [protect-figure-revisions](protect-figure-revisions/SKILL.md) | 锁定指定父版，核对蒙版内外的实际像素和跨版本对照 |
-| G04 文字修正与中英双语排版 | [correct-figure-labels](correct-figure-labels/SKILL.md) | 保护科学符号、术语和字号，绑定成图与独立回读结果 |
+| G04 文字修正与中英双语排版 | [使用流程](correct-figure-labels/SKILL.md) · [参数与示例](correct-figure-labels/TOOLS.md) | 对比成图裁片，保护框内细线，分语言排字及核对符号和精度 |
+
+v3.0.0 更新 G02、G04 及说明。G03 沿用 v2.0.0 的文件。各版本可通过对应的 Git 标签查看。
 
 ## 使用方法
 

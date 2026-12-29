@@ -134,6 +134,18 @@ def scan(ref, obs):
     visible = Counter((key(e), terminals(e)) for e in obs["edges"])
     for (sig, tips), n in (expected - visible).items():
         issues.append(["wrong or unverified terminal shapes", sig, tips, n])
+    # A dashed line can carry a different meaning. Match the combination,
+    # including the terminals, even for otherwise identical parallel edges.
+    styled = Counter(
+        (key(e), terminals(e), e["line"]) for e in ref["edges"] if "line" in e and "marks" in e
+    )
+    actual = Counter((key(e), terminals(e), e.get("line")) for e in obs["edges"])
+    for (sig, tips, style), count in (styled - actual).items():
+        issues.append(["wrong or missing line style", sig, tips, style, count])
+    line_only = Counter((key(e), e["line"]) for e in ref["edges"] if "line" in e)
+    seen_lines = Counter((key(e), e.get("line")) for e in obs["edges"])
+    for (sig, style), count in (line_only - seen_lines).items():
+        issues.append(["line style count", sig, style, count])
 
     def degree(edges, node):
         d = {"in": 0, "out": 0, "two_way": 0, "undirected": 0}
@@ -198,8 +210,13 @@ def scan(ref, obs):
             for k, r, s in segments:
                 if intersect(p, q, r, s):
                     warnings.append(["crossing", k, j])
-                if shared_length(p, q, r, s) > 1:
+                elif shared_length(p, q, r, s) > 1:
                     warnings.append(["shared stroke", k, j])
+                elif k != j and any(
+                    through(u, v, [*tip, *tip])
+                    for u, v, tip in ((p, q, r), (p, q, s), (r, s, p), (r, s, q))
+                ):
+                    warnings.append(["touching routes", k, j])
             segments.append((j, p, q))
     label_boxes = []
     for n in obs.get("labels", []):
@@ -226,7 +243,7 @@ def scan(ref, obs):
         "issues": issues,
         "inspect": warnings,
         "degrees": balance,
-        "needs_visual_review": bool(warnings),
+        "needs_visual_review": bool(warnings or issues),
         "transcription_matches": not issues,
         "scope": "Only the supplied transcription was tested. Inspect arrowheads, intersections and text against the raster.",
     }

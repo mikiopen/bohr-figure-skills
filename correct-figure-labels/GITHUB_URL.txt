@@ -1,1 +1,1 @@
-https://github.com/mikiopen/bohr-figure-skills/tree/v2.0.0/correct-figure-labels
+https://github.com/mikiopen/bohr-figure-skills/tree/v3.0.0/correct-figure-labels
